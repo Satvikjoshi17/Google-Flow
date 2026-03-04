@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Google Flow — Gesture-Driven 3D Interface</title>
+    <meta name="description" content="Navigate, scroll, and interact with 3D objects using hand gestures via webcam." />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet" />
+
+    <style>
+        *,
+        *::before,
+        *::after {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html {
+            scroll-behavior: smooth;
+        }
+
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background: #06060a;
+            color: #e0e0e0;
+            cursor: none;
+            /* hide default cursor, we have our own */
+        }
+
+        /* ============================================
+       SCROLLABLE CONTENT LAYER
+       This layer scrolls. The 3D canvas & cursor
+       are fixed overlays on top.
+    ============================================ */
+        #content-layer {
+            position: relative;
+            z-index: 0;
+            min-height: 500vh;
+            /* lots of room to scroll */
+        }
+
+        .section {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 80px 40px;
+            position: relative;
+        }
+
+        .section-number {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.12);
+            margin-bottom: 20px;
+        }
+
+        .section h2 {
+            font-size: clamp(32px, 5vw, 56px);
+            font-weight: 800;
+            letter-spacing: -1px;
+            line-height: 1.1;
+            text-align: center;
+            max-width: 700px;
+            margin-bottom: 16px;
+        }
+
+        .section p {
+            font-size: 16px;
+            font-weight: 400;
+            color: rgba(255, 255, 255, 0.35);
+            text-align: center;
+            max-width: 500px;
+            line-height: 1.7;
+        }
+
+        /* Gradient text for headings */
+        .grad-text {
+            background: linear-gradient(135deg, #a78bfa 0%, #7c5cfc 30%, #6cf0e0 60%, #f06c90 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        /* Section-specific accents */
+        .section:nth-child(1) {
+            background: radial-gradient(ellipse at 50% 60%, rgba(124, 92, 252, 0.06) 0%, transparent 60%);
+        }
+
+        .section:nth-child(2) {
+            background: radial-gradient(ellipse at 30% 40%, rgba(108, 240, 224, 0.05) 0%, transparent 60%);
+        }
+
+        .section:nth-child(3) {
+            background: radial-gradient(ellipse at 70% 50%, rgba(240, 108, 144, 0.05) 0%, transparent 60%);
+        }
+
+        .section:nth-child(4) {
+            background: radial-gradient(ellipse at 50% 30%, rgba(240, 194, 108, 0.05) 0%, transparent 60%);
+        }
+
+        .section:nth-child(5) {
+            background: radial-gradient(ellipse at 40% 60%, rgba(124, 92, 252, 0.06) 0%, transparent 60%);
+        }
+
+        /* Divider between sections */
+        .section::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 120px;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+        }
+
+        /* ============================================
+       THREE.JS CANVAS — fixed transparent overlay
+    ============================================ */
+        #scene-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 2;
+            pointer-events: none;
+            /* let scroll events pass through */
+        }
+
+        /* ============================================
+       HAND CURSOR — custom visible cursor
+    ============================================ */
+        #hand-cursor {
+            position: fixed;
+            z-index: 50;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            transition: width 0.2s ease, height 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        /* Outer ring */
+        #cursor-ring {
+            width: 32px;
+            height: 32px;
+            border: 2px solid rgba(167, 139, 250, 0.6);
+            border-radius: 50%;
+            position: relative;
+            transition: all 0.2s ease;
+        }
+
+        /* Inner dot */
+        #cursor-dot {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            background: #a78bfa;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: all 0.2s ease;
+        }
+
+        /* Cursor states */
+        #hand-cursor.pinching #cursor-ring {
+            width: 20px;
+            height: 20px;
+            border-color: #4ade80;
+            box-shadow: 0 0 16px rgba(74, 222, 128, 0.4);
+        }
+
+        #hand-cursor.pinching #cursor-dot {
+            width: 10px;
+            height: 10px;
+            background: #4ade80;
+        }
+
+        #hand-cursor.scrolling #cursor-ring {
+            width: 36px;
+            height: 36px;
+            border-color: #f59e0b;
+            box-shadow: 0 0 12px rgba(245, 158, 11, 0.3);
+            border-style: dashed;
+        }
+
+        #hand-cursor.scrolling #cursor-dot {
+            width: 4px;
+            height: 20px;
+            border-radius: 2px;
+            background: #f59e0b;
+        }
+
+        /* Cursor label */
+        #cursor-label {
+            position: absolute;
+            top: calc(100% + 8px);
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 9px;
+            font-weight: 600;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            white-space: nowrap;
+            color: rgba(255, 255, 255, 0.4);
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+
+        #hand-cursor.pinching #cursor-label,
+        #hand-cursor.scrolling #cursor-label {
+            opacity: 1;
+        }
+
+        /* ============================================
+       WEBCAM + HAND WIREFRAME PANEL
+    ============================================ */
+        #cam-panel {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            display: flex;
+            gap: 6px;
+            z-index: 20;
+            opacity: 0;
+            transition: opacity 0.8s ease;
+        }
+
+        #cam-panel.visible {
+            opacity: 1;
+        }
+
+        #webcam-container,
+        #wireframe-container {
+            width: 180px;
+            height: 135px;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1.5px solid rgba(255, 255, 255, 0.06);
+            box-shadow: 0 8px 40px rgba(0, 0, 0, 0.7);
+            position: relative;
+        }
+
+        #webcam-feed {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            filter: brightness(0.75) contrast(1.1) saturate(0.8);
+        }
+
+        #webcam-container::after {
+            content: '● LIVE';
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            font-size: 8px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: #ff3b3b;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 2px 7px;
+            border-radius: 5px;
+        }
+
+        /* Hand wireframe canvas */
+        #hand-wireframe {
+            width: 100%;
+            height: 100%;
+            background: rgba(6, 6, 10, 0.95);
+        }
+
+        #wireframe-container::after {
+            content: 'SKELETON';
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            font-size: 8px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: #a78bfa;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 2px 7px;
+            border-radius: 5px;
+        }
+
+        /* ============================================
+       STATUS BAR
+    ============================================ */
+        #status-bar {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.25);
+            padding: 7px 14px;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            backdrop-filter: blur(16px);
+            opacity: 0;
+            transition: opacity 0.6s ease;
+            pointer-events: none;
+        }
+
+        #status-bar.visible {
+            opacity: 1;
+        }
+
+        #status-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: #444;
+            transition: all 0.3s ease;
+        }
+
+        #status-dot.cursor {
+            background: #a78bfa;
+            box-shadow: 0 0 8px rgba(167, 139, 250, 0.5);
+        }
+
+        #status-dot.pinching {
+            background: #4ade80;
+            box-shadow: 0 0 8px rgba(74, 222, 128, 0.5);
+        }
+
+        #status-dot.scrolling {
+            background: #f59e0b;
+            box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+        }
+
+        /* ============================================
+       GESTURE HINT
+    ============================================ */
+        #gesture-hint {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            font-size: 11px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.3);
+            padding: 9px 20px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            backdrop-filter: blur(16px);
+            opacity: 0;
+            transition: opacity 0.8s ease;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        #gesture-hint.visible {
+            opacity: 1;
+        }
+
+        #gesture-hint.hidden-hint {
+            opacity: 0;
+        }
+
+        /* ============================================
+       LOADING
+    ============================================ */
+        #loading-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: #06060a;
+            transition: opacity 1.2s ease, visibility 1.2s ease;
+        }
+
+        #loading-overlay.hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+
+        .loader {
+            position: relative;
+            width: 56px;
+            height: 56px;
+            margin-bottom: 28px;
+        }
+
+        .loader-ring {
+            position: absolute;
+            inset: 0;
+            border: 2px solid transparent;
+            border-radius: 50%;
+            animation: spin 1.2s linear infinite;
+        }
+
+        .loader-ring:nth-child(1) {
+            border-top-color: #7c5cfc;
+        }
+
+        .loader-ring:nth-child(2) {
+            inset: 6px;
+            border-right-color: #a78bfa;
+            animation-duration: 1.8s;
+            animation-direction: reverse;
+        }
+
+        .loader-ring:nth-child(3) {
+            inset: 12px;
+            border-bottom-color: #c4b5fd;
+            animation-duration: 2.4s;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .loading-text {
+            font-size: 14px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.4);
+        }
+
+        .loading-sub {
+            font-size: 11px;
+            color: rgba(255, 255, 255, 0.18);
+            margin-top: 8px;
+        }
+
+        /* Watermark */
+        #title-watermark {
+            position: fixed;
+            top: 18px;
+            left: 20px;
+            z-index: 20;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.06);
+            pointer-events: none;
+        }
+
+        /* Scroll progress bar */
+        #scroll-progress {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 2px;
+            background: linear-gradient(90deg, #7c5cfc, #6cf0e0, #f06c90);
+            z-index: 30;
+            width: 0%;
+            transition: width 0.1s linear;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Scroll progress -->
+    <div id="scroll-progress"></div>
+
+    <!-- Scrollable page content -->
+    <div id="content-layer">
+        <section class="section" id="sec-1">
+            <div class="section-number">01 — Welcome</div>
+            <h2><span class="grad-text">Control Everything With Your Hands</span></h2>
+            <p>Move your hand to navigate. Pinch to select objects. Use two fingers to scroll. No mouse needed.</p>
+        </section>
+        <section class="section" id="sec-2">
+            <div class="section-number">02 — Navigate</div>
+            <h2><span class="grad-text">One Finger Moves The Cursor</span></h2>
+            <p>Point with your index finger and the cursor follows naturally. Your hand becomes the mouse.</p>
+        </section>
+        <section class="section" id="sec-3">
+            <div class="section-number">03 — Interact</div>
+            <h2><span class="grad-text">Pinch To Select &amp; Grab</span></h2>
+            <p>Bring your thumb and index finger together to click. Grab 3D objects and they respond to your touch.</p>
+        </section>
+        <section class="section" id="sec-4">
+            <div class="section-number">04 — Scroll</div>
+            <h2><span class="grad-text">Two Fingers To Scroll</span></h2>
+            <p>Raise two fingers and move vertically to scroll the page. Natural, intuitive navigation.</p>
+        </section>
+        <section class="section" id="sec-5">
+            <div class="section-number">05 — The Future</div>
+            <h2><span class="grad-text">Gesture-First Interfaces</span></h2>
+            <p>This is Google Flow. A glimpse into how we'll interact with the digital world — no hardware needed.</p>
+        </section>
+    </div>
+
+    <div id="title-watermark">Google Flow</div>
+
+    <!-- Three.js canvas (transparent overlay for 3D objects) -->
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Custom hand cursor -->
+    <div id="hand-cursor">
+        <div id="cursor-ring">
+            <div id="cursor-dot"></div>
+        </div>
+        <div id="cursor-label">Select</div>
+    </div>
+
+    <!-- Webcam + Hand Wireframe -->
+    <div id="cam-panel">
+        <div id="webcam-container">
+            <video id="webcam-feed" autoplay playsinline></video>
+        </div>
+        <div id="wireframe-container">
+            <canvas id="hand-wireframe" width="180" height="135"></canvas>
+        </div>
+    </div>
+
+    <!-- Status -->
+    <div id="status-bar">
+        <div id="status-dot"></div>
+        <span id="status-text">Waiting</span>
+    </div>
+
+    <!-- Gesture hint -->
+    <div id="gesture-hint">☝️ Point finger → cursor · � Open hand → scroll · 👌 Pinch → select</div>
+
+    <!-- Loading -->
+    <div id="loading-overlay">
+        <div class="loader">
+            <div class="loader-ring"></div>
+            <div class="loader-ring"></div>
+            <div class="loader-ring"></div>
+        </div>
+        <div class="loading-text">Initializing Hand Tracking…</div>
+        <div class="loading-sub">Please allow camera access when prompted</div>
+    </div>
+
+    <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.162.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.162.0/examples/jsm/"
+    }
+  }
+  </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+        // ============================================================
+        //  DOM
+        // ============================================================
+        const canvas = document.getElementById('scene-canvas');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const webcamContainer = document.getElementById('webcam-container');
+        const webcamVideo = document.getElementById('webcam-feed');
+        const gestureHint = document.getElementById('gesture-hint');
+        const statusBar = document.getElementById('status-bar');
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+        const handCursor = document.getElementById('hand-cursor');
+        const cursorLabel = document.getElementById('cursor-label');
+        const camPanel = document.getElementById('cam-panel');
+        const wireframeCanvas = document.getElementById('hand-wireframe');
+        const wireCtx = wireframeCanvas.getContext('2d');
+        const scrollProgress = document.getElementById('scroll-progress');
+
+        // ============================================================
+        //  CONFIG
+        // ============================================================
+        const CONFIG = {
+            PINCH_THRESHOLD: 0.08,
+            CURSOR_LERP: 0.2,
+            // Momentum scroll physics
+            SCROLL_SENSITIVITY: 4000,   // Multiplier for hand movement to pixel velocity
+            SCROLL_FRICTION: 0.92,      // Coasting decay factor (1=infinite float, 0=hard stop)
+            WORLD_SCALE_X: 8,
+            WORLD_SCALE_Y: 6,
+        };
+
+        // ============================================================
+        //  THREE.JS SCENE — transparent overlay
+        // ============================================================
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        const scene = new THREE.Scene();
+        // Transparent so page content shows through
+
+        const camera = new THREE.PerspectiveCamera(
+            50, window.innerWidth / window.innerHeight, 0.1, 100
+        );
+        camera.position.set(0, 0, 5);
+
+        // IBL for reflections
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        const roomEnvTexture = pmremGenerator.fromScene(new RoomEnvironment()).texture;
+        scene.environment = roomEnvTexture;
+
+        // Lights
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+        const keyLight = new THREE.PointLight(0x8b7cfc, 40, 50);
+        keyLight.position.set(3, 3, 5);
+        scene.add(keyLight);
+        const fillLight = new THREE.PointLight(0xff7eb3, 15, 40);
+        fillLight.position.set(-3, -1, 4);
+        scene.add(fillLight);
+
+        // ============================================================
+        //  3D OBJECTS — multiple selectable items
+        // ============================================================
+        const interactableObjects = [];
+        const raycaster = new THREE.Raycaster();
+        const cursorNDC = new THREE.Vector2(); // normalized device coordinates for raycasting
+
+        // Object definitions: shape, color, position
+        const objectDefs = [
+            { geo: new THREE.BoxGeometry(0.7, 0.7, 0.7), color: 0x7c6cf0, pos: [-2.2, 1.0, 0], name: 'Cube' },
+            { geo: new THREE.SphereGeometry(0.45, 32, 32), color: 0x6cf0e0, pos: [0, 1.5, 0], name: 'Sphere' },
+            { geo: new THREE.ConeGeometry(0.4, 0.8, 32), color: 0xf06c90, pos: [2.2, 1.0, 0], name: 'Cone' },
+            { geo: new THREE.TorusGeometry(0.35, 0.15, 16, 50), color: 0xf0c26c, pos: [-1.2, -1.2, 0], name: 'Torus' },
+            { geo: new THREE.OctahedronGeometry(0.45), color: 0x5cf08a, pos: [1.2, -1.2, 0], name: 'Gem' },
+        ];
+
+        objectDefs.forEach(def => {
+            const mat = new THREE.MeshPhysicalMaterial({
+                color: def.color,
+                metalness: 0.3,
+                roughness: 0.15,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.05,
+                envMapIntensity: 1.8,
+                iridescence: 0.2,
+                iridescenceIOR: 1.3,
+                emissive: new THREE.Color(0x000000),
+                emissiveIntensity: 0,
+            });
+            const mesh = new THREE.Mesh(def.geo, mat);
+            mesh.position.set(...def.pos);
+            mesh.userData = {
+                name: def.name,
+                baseColor: new THREE.Color(def.color),
+                hovered: false,
+                selected: false,
+                basePos: new THREE.Vector3(...def.pos),
+                idleRotSpeed: 0.003 + Math.random() * 0.004,
+            };
+            scene.add(mesh);
+            interactableObjects.push(mesh);
+        });
+
+        // ============================================================
+        //  CURSOR STATE
+        // ============================================================
+        const cursorState = {
+            // Screen coordinates (pixels)
+            targetScreenX: window.innerWidth / 2,
+            targetScreenY: window.innerHeight / 2,
+            currentScreenX: window.innerWidth / 2,
+            currentScreenY: window.innerHeight / 2,
+            // Gesture
+            mode: 'idle',       // 'idle' | 'cursor' | 'pinching' | 'scrolling'
+            handDetected: false,
+            // Momentum scroll tracking
+            prevScrollY: 0.5,
+            scrollVelocity: 0,
+            targetScrollVelocity: 0,
+            wasScrolling: false,
+        };
+
+        let selectedObject = null;
+        let hoveredObject = null;
+
+        // ============================================================
+        //  COORDINATE MAPPING
+        //
+        //  MediaPipe: x 0→1 (left→right), y 0→1 (top→bottom)
+        //  Screen:    x 0→innerWidth,      y 0→innerHeight
+        //
+        //  We mirror X because the video feed is CSS-mirrored,
+        //  so raw landmark X is the opposite of what the user sees.
+        // ============================================================
+
+        function landmarkToScreen(landmark) {
+            // Mirror X:  screen_x = (1 - landmark.x) * width
+            // Direct  Y: screen_y = landmark.y * height
+            const sx = (1 - landmark.x) * window.innerWidth;
+            const sy = landmark.y * window.innerHeight;
+            return { x: sx, y: sy };
+        }
+
+        function landmarkDistance(a, b) {
+            const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+            return Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
+        /**
+         * Detect how many fingers are extended.
+         * A finger is "extended" if its TIP is higher (lower Y value in
+         * MediaPipe coords) than its PIP joint.
+         *
+         * Fingers:
+         *   Index:  tip=8,  pip=6
+         *   Middle: tip=12, pip=10
+         *   Ring:   tip=16, pip=14
+         *   Pinky:  tip=20, pip=18
+         *
+         * Thumb is handled separately via pinch.
+         */
+        function countExtendedFingers(landmarks) {
+            let count = 0;
+            const pairs = [[8, 6], [12, 10], [16, 14], [20, 18]];
+            for (const [tip, pip] of pairs) {
+                if (landmarks[tip].y < landmarks[pip].y) count++;
+            }
+            return count;
+        }
+
+        /**
+         * Detect OPEN-HAND scroll mode:
+         * 3 or more fingers extended = open hand = scroll.
+         * This is much easier to hold and visually obvious.
+         * landmarks[4] = thumb tip, landmarks[8] = index tip etc.
+         */
+        function isOpenHandScroll(landmarks) {
+            return countExtendedFingers(landmarks) >= 3;
+        }
+
+        // ============================================================
+        //  MEDIAPIPE
+        // ============================================================
+        async function initMediaPipe() {
+            await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
+            await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js');
+
+            const hands = new window.Hands({
+                locateFile: (f) =>
+                    `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`,
+            });
+            hands.setOptions({
+                maxNumHands: 1, modelComplexity: 1,
+                minDetectionConfidence: 0.65, minTrackingConfidence: 0.55,
+            });
+            hands.onResults(onHandResults);
+
+            const mpCamera = new window.Camera(webcamVideo, {
+                onFrame: async () => { await hands.send({ image: webcamVideo }); },
+                width: 640, height: 480,
+            });
+            await mpCamera.start();
+
+            loadingOverlay.classList.add('hidden');
+            camPanel.classList.add('visible');
+            statusBar.classList.add('visible');
+            gestureHint.classList.add('visible');
+            setTimeout(() => gestureHint.classList.add('hidden-hint'), 10000);
+        }
+
+        function loadScript(src) {
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = src; s.crossOrigin = 'anonymous';
+                s.onload = resolve; s.onerror = reject;
+                document.head.appendChild(s);
+            });
+        }
+
+        // ============================================================
+        //  HAND RESULTS  — gesture detection & mode switching
+        //
+        //  Modes:
+        //    ONE FINGER (index pointing)   → cursor mode (move cursor)
+        //    TWO FINGERS (index + middle)  → scroll mode
+        //    PINCH (thumb + index close)   → select/click
+        //    NO HAND                        → idle
+        // ============================================================
+
+        // ============================================================
+        //  HAND WIREFRAME DRAWING
+        //  Draws the 21-landmark skeleton on the wireframe canvas.
+        //  MediaPipe hand connections define which landmarks connect.
+        // ============================================================
+        const HAND_CONNECTIONS = [
+            // Thumb
+            [0, 1], [1, 2], [2, 3], [3, 4],
+            // Index finger
+            [0, 5], [5, 6], [6, 7], [7, 8],
+            // Middle finger
+            [0, 9], [9, 10], [10, 11], [11, 12],
+            // Ring finger
+            [0, 13], [13, 14], [14, 15], [15, 16],
+            // Pinky
+            [0, 17], [17, 18], [18, 19], [19, 20],
+            // Palm cross-connections
+            [5, 9], [9, 13], [13, 17],
+        ];
+
+        // Color per finger group for visual clarity
+        function getConnectionColor(a, b) {
+            const max = Math.max(a, b);
+            if (max <= 4) return '#ff6b6b'; // thumb — red
+            if (max <= 8) return '#4ade80'; // index — green
+            if (max <= 12) return '#60a5fa'; // middle — blue
+            if (max <= 16) return '#fbbf24'; // ring — yellow
+            if (max <= 20) return '#22d3ee'; // pinky — cyan
+            return '#a78bfa';                // palm — purple
+        }
+
+        function drawHandWireframe(landmarks) {
+            const W = wireframeCanvas.width;
+            const H = wireframeCanvas.height;
+            wireCtx.clearRect(0, 0, W, H);
+
+            // Draw connections (lines)
+            for (const [a, b] of HAND_CONNECTIONS) {
+                const la = landmarks[a];
+                const lb = landmarks[b];
+                // Mirror X to match the mirrored video feed
+                const ax = (1 - la.x) * W, ay = la.y * H;
+                const bx = (1 - lb.x) * W, by = lb.y * H;
+
+                wireCtx.beginPath();
+                wireCtx.moveTo(ax, ay);
+                wireCtx.lineTo(bx, by);
+                wireCtx.strokeStyle = getConnectionColor(a, b);
+                wireCtx.lineWidth = 1.5;
+                wireCtx.stroke();
+            }
+
+            // Draw landmarks (dots)
+            for (let i = 0; i < landmarks.length; i++) {
+                const lm = landmarks[i];
+                const x = (1 - lm.x) * W;
+                const y = lm.y * H;
+                wireCtx.beginPath();
+                wireCtx.arc(x, y, 3, 0, Math.PI * 2);
+                wireCtx.fillStyle = (i === 4 || i === 8) ? '#fff' : 'rgba(167,139,250,0.8)';
+                wireCtx.fill();
+            }
+        }
+
+        function clearWireframe() {
+            wireCtx.clearRect(0, 0, wireframeCanvas.width, wireframeCanvas.height);
+        }
+
+        function onHandResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                cursorState.handDetected = true;
+
+                // Draw the hand wireframe
+                drawHandWireframe(lm);
+                gestureHint.classList.add('hidden-hint');
+
+                // --- Pinch detection ---
+                const thumbTip = lm[4];
+                const indexTip = lm[8];
+                const pinchDist = landmarkDistance(thumbTip, indexTip);
+                const isPinching = pinchDist < CONFIG.PINCH_THRESHOLD;
+
+                // --- Open-hand scroll detection ---
+                const openHand = isOpenHandScroll(lm);
+
+                // --- Cursor position: always track index tip ---
+                const screenPos = landmarkToScreen(indexTip);
+                cursorState.targetScreenX = screenPos.x;
+                cursorState.targetScreenY = screenPos.y;
+
+                if (isPinching) {
+                    // ====== PINCH MODE: select/click ======
+                    cursorState.mode = 'pinching';
+                    statusDot.className = 'pinching';
+                    statusText.textContent = 'Select';
+                    cursorLabel.textContent = 'Select';
+                } else if (openHand) {
+                    // ====== SCROLL MODE ======
+                    cursorState.mode = 'scrolling';
+                    statusDot.className = 'scrolling';
+                    statusText.textContent = 'Scroll';
+                    cursorLabel.textContent = 'Scroll';
+
+                    // Average Y of index tip + middle tip as proxy for hand center
+                    const currentY = (lm[8].y + lm[12].y) / 2;
+
+                    if (!cursorState.wasScrolling) {
+                        // First frame of scroll — capture baseline, no velocity yet
+                        cursorState.prevScrollY = currentY;
+                        cursorState.targetScrollVelocity = 0;
+                    } else {
+                        // Delta = how much hand moved vertically since last camera frame
+                        const rawDelta = currentY - cursorState.prevScrollY;
+                        // Set the TARGET speed (pixels per frame) based on hand movement
+                        cursorState.targetScrollVelocity = rawDelta * CONFIG.SCROLL_SENSITIVITY;
+                        cursorState.prevScrollY = currentY;
+                    }
+                    cursorState.wasScrolling = true;
+                } else {
+                    // ====== CURSOR MODE: one finger ======
+                    cursorState.mode = 'cursor';
+                    statusDot.className = 'cursor';
+                    statusText.textContent = 'Cursor';
+                    cursorLabel.textContent = '';
+
+                    // Release the scroll input so coasting friction takes over
+                    cursorState.wasScrolling = false;
+                    cursorState.targetScrollVelocity = 0;
+                }
+            } else {
+                cursorState.handDetected = false;
+                cursorState.mode = 'idle';
+                statusDot.className = '';
+                statusText.textContent = 'No Hand';
+                clearWireframe();
+            }
+        }
+
+        // ============================================================
+        //  ANIMATION LOOP
+        // ============================================================
+        let time = 0;
+        let wasPinching = false;
+
+        // Pre-allocate reusable objects (avoids GC pressure in hot loop)
+        const _unprojectVec = new THREE.Vector3();
+        const _dirVec = new THREE.Vector3();
+        let lastRayX = 0, lastRayY = 0; // track cursor for raycast throttle
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const lerp = THREE.MathUtils.lerp;
+            time += 0.016;
+
+            // ---- SMOOTH CURSOR POSITION ----
+            cursorState.currentScreenX = lerp(cursorState.currentScreenX, cursorState.targetScreenX, CONFIG.CURSOR_LERP);
+            cursorState.currentScreenY = lerp(cursorState.currentScreenY, cursorState.targetScreenY, CONFIG.CURSOR_LERP);
+
+            // Position the visible cursor element
+            handCursor.style.left = cursorState.currentScreenX + 'px';
+            handCursor.style.top = cursorState.currentScreenY + 'px';
+
+            // Toggle cursor visibility & style
+            handCursor.style.display = cursorState.handDetected ? 'block' : 'none';
+            handCursor.className = '';
+            if (cursorState.mode === 'pinching') handCursor.className = 'pinching';
+            if (cursorState.mode === 'scrolling') handCursor.className = 'scrolling';
+
+            // ---- APPLY MOMENTUM SCROLL ----
+            if (cursorState.mode === 'scrolling') {
+                // If actively scrolling, lerp actual velocity toward target to smooth out camera jitter
+                cursorState.scrollVelocity = lerp(cursorState.scrollVelocity, cursorState.targetScrollVelocity, 0.25);
+            } else {
+                // If gesture released (or tracking lost), apply friction to coast to a smooth stop
+                cursorState.scrollVelocity *= CONFIG.SCROLL_FRICTION;
+            }
+
+            // Apply pixel scroll
+            if (Math.abs(cursorState.scrollVelocity) > 0.1) {
+                window.scrollBy(0, cursorState.scrollVelocity);
+            } else {
+                cursorState.scrollVelocity = 0; // Full stop
+            }
+
+            // ---- RAYCASTING — only when cursor has moved >2px ----
+            cursorNDC.x = (cursorState.currentScreenX / window.innerWidth) * 2 - 1;
+            cursorNDC.y = -(cursorState.currentScreenY / window.innerHeight) * 2 + 1;
+
+            const rayMoved = Math.abs(cursorState.currentScreenX - lastRayX) > 2 ||
+                Math.abs(cursorState.currentScreenY - lastRayY) > 2;
+
+            if (rayMoved) {
+                lastRayX = cursorState.currentScreenX;
+                lastRayY = cursorState.currentScreenY;
+                raycaster.setFromCamera(cursorNDC, camera);
+
+                const intersects = raycaster.intersectObjects(interactableObjects);
+                const newHovered = intersects.length > 0 ? intersects[0].object : null;
+
+                // Unhover previous
+                if (hoveredObject && hoveredObject !== newHovered) {
+                    hoveredObject.userData.hovered = false;
+                }
+                // Hover new
+                if (newHovered) {
+                    newHovered.userData.hovered = true;
+                    if (cursorState.mode === 'cursor') {
+                        cursorLabel.textContent = newHovered.userData.name;
+                        handCursor.className = ''; // show label
+                        cursorLabel.style.opacity = '1';
+                    }
+                } else {
+                    if (cursorState.mode === 'cursor') {
+                        cursorLabel.style.opacity = '0';
+                    }
+                }
+                hoveredObject = newHovered;
+            } // end rayMoved
+
+            // ---- PINCH SELECT / DESELECT ----
+            const isPinchingNow = cursorState.mode === 'pinching';
+            if (isPinchingNow && !wasPinching) {
+                // Pinch just started — select whatever is hovered
+                if (hoveredObject) {
+                    // Deselect previous
+                    if (selectedObject && selectedObject !== hoveredObject) {
+                        selectedObject.userData.selected = false;
+                    }
+                    hoveredObject.userData.selected = !hoveredObject.userData.selected;
+                    selectedObject = hoveredObject.userData.selected ? hoveredObject : null;
+                } else {
+                    // Pinch on empty space — deselect
+                    if (selectedObject) {
+                        selectedObject.userData.selected = false;
+                        selectedObject = null;
+                    }
+                }
+            }
+            wasPinching = isPinchingNow;
+
+            // ---- MOVE SELECTED OBJECT with cursor while pinching ----
+            if (selectedObject && isPinchingNow) {
+                // Convert cursor NDC to world XY at z=0 (reuse pre-allocated vectors)
+                _unprojectVec.set(cursorNDC.x, cursorNDC.y, 0.5);
+                _unprojectVec.unproject(camera);
+                _dirVec.copy(_unprojectVec).sub(camera.position).normalize();
+                const dist = -camera.position.z / _dirVec.z;
+                const worldX = camera.position.x + _dirVec.x * dist;
+                const worldY = camera.position.y + _dirVec.y * dist;
+
+                selectedObject.position.x = lerp(selectedObject.position.x, worldX, 0.15);
+                selectedObject.position.y = lerp(selectedObject.position.y, worldY, 0.15);
+            }
+
+            // ---- UPDATE 3D OBJECTS ----
+            for (const obj of interactableObjects) {
+                const ud = obj.userData;
+                const mat = obj.material;
+
+                // Idle rotation
+                obj.rotation.y += ud.idleRotSpeed;
+                obj.rotation.x = Math.sin(time * 0.5 + obj.position.x) * 0.1;
+
+                // Hover scale effect
+                const targetScaleVal = ud.hovered ? 1.15 : (ud.selected ? 1.1 : 1.0);
+                const currentScaleVal = obj.scale.x;
+                obj.scale.setScalar(lerp(currentScaleVal, targetScaleVal, 0.08));
+
+                // Emissive glow on hover / select
+                const targetEmissive = ud.selected ? 0.35 : (ud.hovered ? 0.2 : 0);
+                mat.emissiveIntensity = lerp(mat.emissiveIntensity, targetEmissive, 0.06);
+                mat.emissive.copy(ud.baseColor);
+
+                // Floating bob for selected
+                if (ud.selected) {
+                    obj.position.y = lerp(obj.position.y,
+                        obj.position.y + Math.sin(time * 3) * 0.01, 0.5);
+                }
+            }
+
+            // ---- SCROLL PROGRESS BAR ----
+            const scrollPct = (window.scrollY / (document.body.scrollHeight - window.innerHeight)) * 100;
+            scrollProgress.style.width = scrollPct + '%';
+
+            // ---- RENDER ----
+            renderer.render(scene, camera);
+        }
+
+        // ============================================================
+        //  RESIZE
+        // ============================================================
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ============================================================
+        //  START
+        // ============================================================
+        animate();
+        initMediaPipe();
+    </script>
+
+</body>
+
+</html>
